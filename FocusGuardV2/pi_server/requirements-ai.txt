@@ -1,0 +1,2 @@
+# Official Google SDK pinned for Python 3.9 compatibility.
+google-genai==1.47.0
