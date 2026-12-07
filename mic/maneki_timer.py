@@ -28,6 +28,10 @@ GREETING = "こんにちは。タイマー何分セットする？"
 ACCEPTED = "%s、分かりました"
 FINISHED = "お疲れ様でした。%s経ちました"
 READY_MESSAGE = "起動しました"
+# 居眠りアラームが鳴っている間だけスマホにある印（sleep_watch.py の PHONE_FLAG と同じ）。
+# スマホの読み上げは1つずつしか動かず、アラームの「おきてください」と取り合うと固まる（2026-12-04）ので、
+# 印がある間はタイマーは話さず、時間もセットしない。
+ALARM_FLAG = "~/maneki/ringing"
 
 
 def make_recognizer(model, words, recognizer_factory):
@@ -51,7 +55,22 @@ def speak(text, phone):
         detail = result.stderr.decode("utf-8", "replace").strip()
         if not detail:
             detail = "終了コード %d" % result.returncode
-        raise RuntimeError("スマホの読み上げに失敗しました: %s" % detail)
+        # 止まると「まねきねこ」に反応しなくなるので、記録だけして続ける
+        print("スマホの読み上げに失敗しました: %s" % detail)
+        return False
+    return True
+
+
+def alarm_ringing(phone):
+    """居眠りアラームが鳴っているか（スマホに聞けなければ鳴っていない扱い）。
+    phone.run の接続の使い回し（ControlMaster）は最初の1回が5秒詰まったので、
+    sleep_watch.py と同じふつうの ssh で聞く"""
+    args = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+            "-p", str(phone_finder.PHONE_PORT), phone.host, "[ -f %s ]" % ALARM_FLAG]
+    try:
+        return subprocess.run(args, capture_output=True, timeout=5).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
 
 
 def show_whiskers(gpio, n):
@@ -61,11 +80,17 @@ def show_whiskers(gpio, n):
 
 
 def talk(mic, text, phone, mic_factory=start_mic):
-    """自分の声を聞き取らないよう、マイクを止めてからしゃべり、新しいマイクを返す"""
+    """自分の声を聞き取らないよう、マイクを止めてからしゃべる。
+    (新しいマイク, しゃべれたか) を返す。居眠りアラーム中はしゃべらない。
+    マイクを止める前に待つと、読まれない音がたまって arecord が終われず固まる（2026-12-04）ので、
+    アラームの確認はマイクを止めてから行う"""
     mic.terminate()
     mic.wait()
-    speak(text, phone)
-    return mic_factory()
+    if alarm_ringing(phone):
+        print("（アラーム中なので話しません: %s）" % text)
+        return mic_factory(), False
+    spoke = speak(text, phone)
+    return mic_factory(), spoke
 
 
 def run_timer(gpio, phone, wake_recognizer, time_recognizer, mic_factory=start_mic):
@@ -77,7 +102,7 @@ def run_timer(gpio, phone, wake_recognizer, time_recognizer, mic_factory=start_m
     whiskers_on = 0
 
     try:
-        mic = talk(mic, READY_MESSAGE, phone, mic_factory)
+        mic, _ = talk(mic, READY_MESSAGE, phone, mic_factory)
         print("「招き猫」と呼んでください（Ctrl+Cで終了）")
         while True:
             data = mic.stdout.read(4000)
@@ -95,7 +120,7 @@ def run_timer(gpio, phone, wake_recognizer, time_recognizer, mic_factory=start_m
                 gpio.output(LED_PIN, gpio.LOW)
                 print("→ タイマー終了、LED OFF")
                 timer_end = None
-                mic = talk(mic, FINISHED % timer_label, phone, mic_factory)
+                mic, _ = talk(mic, FINISHED % timer_label, phone, mic_factory)
                 wake_recognizer.Reset()
                 time_recognizer.Reset()
                 continue
@@ -107,7 +132,11 @@ def run_timer(gpio, phone, wake_recognizer, time_recognizer, mic_factory=start_m
                 if not any(word in text for word in WAKE_WORDS):
                     continue
                 print("認識:", text)
-                mic = talk(mic, GREETING, phone, mic_factory)
+                mic, spoke = talk(mic, GREETING, phone, mic_factory)
+                if not spoke:
+                    # アラーム中なら、止めてからもう一度「まねきねこ」と呼んでもらう
+                    wake_recognizer.Reset()
+                    continue
                 time_recognizer.Reset()
                 listening_until = time.monotonic() + LISTEN_SECONDS
                 continue
@@ -132,7 +161,12 @@ def run_timer(gpio, phone, wake_recognizer, time_recognizer, mic_factory=start_m
 
             timer_label = format_duration(seconds)
             print("認識: %s → %d秒" % (text, seconds))
-            mic = talk(mic, ACCEPTED % timer_label, phone, mic_factory)
+            mic, spoke = talk(mic, ACCEPTED % timer_label, phone, mic_factory)
+            if not spoke:
+                print("時間をセットせず、呼びかけ待ちに戻ります")
+                wake_recognizer.Reset()
+                listening_until = None
+                continue
             # 確認音声が終わってからカウントを開始する。
             gpio.output(LED_PIN, gpio.HIGH)
             show_whiskers(gpio, len(WHISKER_PINS))

@@ -82,24 +82,41 @@ journalctl -u maneki-timer.service -f
 
 居眠り監視とカメラ解析は、タイマーとは独立してラズパイ起動時に開始します。
 タイマーが未設定でも監視を続け、目を開けてアラームが止まった後も判定は継続します。
-現時点ではカメラだけを使い、閉眼が20秒続くとモーターとスマホのアラームが動作します。
-心拍数の連携は後から導入します。
+カメラと心拍数を組み合わせて判定します（`sleep_watch/judges.py` の案3）。
+
+- 心拍がふだんより下がっているとき：目を3秒閉じる、または顔が10秒見えないとアラーム
+- 心拍がふつう、または心拍が届いていないとき：目を20秒閉じるとアラーム
+
+アラームではモーターとスマホのアラームが動作します。
 
 スマホが見つからない場合もカメラ判定とモーター警報は継続し、スマホ通知は利用できません。
 誤検知でもモーターが動く可能性があるため、実機確認では動作範囲に注意してください。
 
+#### 使い始める前に：バンドを着けて心拍数を共有する
+
+1. Xiaomi Smart Band 10 を手首に着ける
+2. バンドの設定で「心拍数の共有」をオンにする（しばらくすると自動でオフになるため、**使うたびに毎回オン**にする）
+3. 共有を始めてから最初の2分間は、起きた状態で座っている（この2分の平均を「起きている時の心拍」の基準にする）
+
+共有がオフのままでも止まらずに動きますが、心拍なしの「目を20秒閉じたら」の判定だけになります。
+バンドの心拍の共有と、Gadgetbridge によるスマホからの振動は同時に使えます。
+
+#### 自動起動の設定
+
 ```sh
 sudo install -m 644 ~/sozo-N/tools/maneki-camera.service /etc/systemd/system/maneki-camera.service
+sudo install -m 644 ~/sozo-N/tools/maneki-heart.service /etc/systemd/system/maneki-heart.service
 sudo install -m 644 ~/sozo-N/tools/maneki-sleep-watch.service /etc/systemd/system/maneki-sleep-watch.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now maneki-camera.service maneki-sleep-watch.service
+sudo systemctl enable --now maneki-camera.service maneki-heart.service maneki-sleep-watch.service
 ```
 
 状態やログは次で確認できます。
 
 ```sh
-systemctl status maneki-camera.service maneki-sleep-watch.service
-journalctl -fu maneki-camera.service -u maneki-sleep-watch.service
+systemctl status maneki-camera.service maneki-heart.service maneki-sleep-watch.service
+journalctl -fu maneki-camera.service -u maneki-heart.service -u maneki-sleep-watch.service
+cat /tmp/maneki_heart.json   # 今の心拍・基準・判定（awake=ふつう / sleepy=下がった）
 ```
 
-心拍数を後から追加する場合は、対応するBLE心拍センサーまたはスマホ中継を用意してから設定します。
+`maneki-heart` はバンドが見つかるまで探し続け、切れても自動でつなぎ直します。

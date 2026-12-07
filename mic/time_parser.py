@@ -31,14 +31,12 @@ def normalize(text):
 
 def parse_duration(text):
     """音声認識の結果から時間を読み取り、秒数で返す。見つからなければ None"""
+    # 「分」は聞き取りで抜けたり別のかたまりで届いたりするので当てにしない。
+    # 数字の後に「秒」があれば秒、それ以外の数字はすべて分とみなす（1時間は「60分」と言ってもらう）。
     seconds = 0
-    found = False
-    for number, unit, half in re.findall(r"(\d+)(時間|分|秒)(半)?", normalize(text)):
-        seconds += int(number) * UNIT_SECONDS[unit]
-        if half:
-            seconds += UNIT_SECONDS[unit] // 2
-        found = True
-    return seconds if found else None
+    for number, unit in re.findall(r"(\d+)(秒)?", normalize(text)):
+        seconds += int(number) * UNIT_SECONDS[unit or "分"]
+    return seconds or None
 
 
 def format_duration(seconds):

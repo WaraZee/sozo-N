@@ -10,7 +10,7 @@ User=sozo
 WorkingDirectory=/home/sozo/FocusGuardV2
 EnvironmentFile=/etc/focusguard/bell.env
 UnsetEnvironment=GEMINI_API_KEY
-ExecStart=/usr/bin/python3 -m pi_server.server --host 0.0.0.0 --port 8000 --actuator buildhat --enable-motor --enable-continuous-bell --motor-speed 100 --motor-duration 1.0 --motor-timeout 5 --motor-min-voltage 7.2 --motor-max-voltage 8.8
+ExecStart=/usr/bin/python3 -m pi_server.server --host 0.0.0.0 --port 8000 --actuator buildhat --enable-motor --enable-continuous-bell --motor-speed 100 --motor-duration 1.0 --motor-timeout 5 --motor-min-voltage 7.2 --motor-max-voltage 99
 TimeoutStartSec=55
 TimeoutStopSec=15
 
